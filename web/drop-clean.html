@@ -1,0 +1,505 @@
+<meta charset="UTF-8">
+<meta name="claude:viewport-fit-sides" content="cover">
+<title>CSV Drop Cleaner</title>
+<meta name="claude:search" content="A browser tool where you drop in a CSV file and it cleans itself instantly. Messy columns are renamed, missing values are filled, duplicates and empty rows are removed, outliers are capped, numbers are standardized, and categories are one-hot encoded. It shows original and cleaned previews, a log of every change, and the cleaned CSV ready to copy. Also known as a CSV data cleaner or ML data preparation page.">
+<style>
+  /* Layout: single-column tool — dropzone first, results/table detail below. */
+  :root{
+    --bg:#f4f6f8; --surface:#ffffff; --surface-2:#eef1f4; --border:#cfd6dd;
+    --fg:#1c2530; --muted:#5b6a77; --accent:#0b6e4f; --accent-soft:#e2f2ec;
+    --good:#177245; --warn:#9a6700; --bad:#b42318;
+    --radius:14px;
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark){
+    :root:not([data-theme="light"]){
+      --bg:#0e141b; --surface:#16202b; --surface-2:#1c2937; --border:#2e3d4e;
+      --fg:#e6eef5; --muted:#93a5b5; --accent:#3ecf9a; --accent-soft:#14342a;
+      --good:#4cc38a; --warn:#e3b341; --bad:#ff7b72; color-scheme: dark;
+    }
+  }
+  :root[data-theme="dark"]{
+    --bg:#0e141b; --surface:#16202b; --surface-2:#1c2937; --border:#2e3d4e;
+    --fg:#e6eef5; --muted:#93a5b5; --accent:#3ecf9a; --accent-soft:#14342a;
+    --good:#4cc38a; --warn:#e3b341; --bad:#ff7b72; color-scheme: dark;
+  }
+  *{box-sizing:border-box}
+  body{
+    margin:0; background:var(--bg); color:var(--fg);
+    font:400 14px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+    padding-left:max(16px, env(safe-area-inset-left, 0px));
+    padding-right:max(16px, env(safe-area-inset-right, 0px));
+    padding-block:24px 40px;
+  }
+  .wrap{max-width:1120px; margin:0 auto; display:flex; flex-direction:column; gap:18px; min-width:0}
+  h1{font-size:26px; line-height:1.15; margin:0; letter-spacing:-.01em; text-wrap:balance}
+  .sub{color:var(--muted); margin:6px 0 0; max-width:65ch}
+  .dropzone{
+    border:2px dashed var(--border); border-radius:var(--radius); background:var(--surface);
+    padding:38px 20px; text-align:center; cursor:pointer; transition:border-color .15s, background .15s;
+  }
+  .dropzone:hover, .dropzone:focus-visible{border-color:var(--accent)}
+  .dropzone.drag{border-color:var(--accent); background:var(--accent-soft)}
+  .dropzone .big{font-size:17px; font-weight:600}
+  .dropzone p{margin:4px 0 0; color:var(--muted)}
+  .fileline{margin-top:10px; font-size:13px; color:var(--accent); font-weight:600; word-break:break-all}
+  .card{background:var(--surface); border:1px solid var(--border); border-radius:var(--radius); padding:20px; min-width:0}
+  .card h2{font-size:15px; margin:0 0 14px}
+  .stats{display:grid; grid-template-columns:repeat(auto-fit,minmax(130px,1fr)); gap:12px}
+  .stat{background:var(--surface-2); border-radius:10px; padding:12px 14px; min-width:0}
+  .stat .k{font-size:11px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted)}
+  .stat .v{font-size:22px; font-weight:700; font-variant-numeric:tabular-nums; margin-top:2px}
+  .stat .d{font-size:12px; color:var(--muted); font-variant-numeric:tabular-nums}
+  .tabs{display:flex; gap:4px; flex-wrap:wrap; border-bottom:1px solid var(--border); margin-bottom:14px}
+  .tab{background:none; border:0; color:var(--muted); font:600 13px inherit; padding:9px 13px; cursor:pointer; border-bottom:2px solid transparent; margin-bottom:-1px}
+  .tab:hover{color:var(--fg)}
+  .tab[aria-selected="true"]{color:var(--accent); border-bottom-color:var(--accent)}
+  .tab:focus-visible, button:focus-visible, .dropzone:focus-visible{outline:2px solid var(--accent); outline-offset:2px}
+  .tablebox{overflow-x:auto; max-height:460px; overflow-y:auto; border:1px solid var(--border); border-radius:10px; min-width:0}
+  table{border-collapse:collapse; font-size:12.5px; width:max-content; min-width:100%}
+  th,td{padding:7px 11px; text-align:left; border-bottom:1px solid var(--border); white-space:nowrap; font-variant-numeric:tabular-nums}
+  th{background:var(--surface-2); position:sticky; top:0; font-weight:600}
+  .steps{list-style:none; margin:0; padding:0}
+  .steps li{display:flex; justify-content:space-between; gap:14px; padding:9px 2px; border-bottom:1px solid var(--border); font-size:13px}
+  .steps li:last-child{border-bottom:0}
+  .steps .desc{color:var(--muted)}
+  .badges{display:flex; flex-wrap:wrap; gap:6px; margin-top:6px}
+  .badge{font-size:11px; font-weight:600; padding:2px 8px; border-radius:999px; background:var(--surface-2); color:var(--muted); border:1px solid var(--border)}
+  .badge.added{background:var(--accent-soft); color:var(--good); border-color:var(--accent)}
+  .badge.dropped{background:transparent; color:var(--bad); text-decoration:line-through}
+  .row{display:flex; gap:10px; flex-wrap:wrap; align-items:center}
+  .btn{background:var(--accent); color:#fff; border:0; border-radius:9px; padding:10px 18px; font:600 13px inherit; cursor:pointer}
+  :root[data-theme="dark"] .btn{color:#06251b}
+  @media (prefers-color-scheme: dark){ :root:not([data-theme="light"]) .btn{color:#06251b} }
+  .btn:hover{filter:brightness(1.08)}
+  .btn.ghost{background:var(--surface-2); color:var(--fg); border:1px solid var(--border)}
+  .status{font-size:13px; min-height:1.4em}
+  .status.ok{color:var(--good)} .status.err{color:var(--bad)}
+  textarea{width:100%; min-height:170px; margin-top:12px; background:var(--surface-2); color:var(--fg); border:1px solid var(--border); border-radius:10px; padding:12px; font:12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace}
+  .note{font-size:12.5px; color:var(--muted); margin:10px 0 0}
+  @media (prefers-reduced-motion: reduce){ *{transition:none !important} }
+</style>
+
+<div class="wrap">
+  <header>
+    <h1>Drop a CSV, get a clean one</h1>
+    <p class="sub">Drop a file anywhere on this page. It renames messy columns, fills missing values, removes duplicates and empty rows, caps outliers, standardizes numbers, and one-hot encodes categories — then shows you exactly what changed.</p>
+  </header>
+
+  <div class="dropzone" id="dropzone" tabindex="0" role="button" aria-label="Drop a CSV file here or click to choose one">
+    <div class="big">Drop your CSV here</div>
+    <p>or click to browse — nothing leaves your browser</p>
+    <div class="fileline" id="fileline"></div>
+    <input type="file" id="fileInput" accept=".csv,text/csv" hidden>
+  </div>
+
+  <p class="status" id="status" role="status" aria-live="polite"></p>
+
+  <section class="card" id="resultsCard" hidden>
+    <h2 id="resultsTitle">Result</h2>
+    <div class="stats" id="stats"></div>
+
+    <div class="tabs" role="tablist" aria-label="Views" style="margin-top:20px">
+      <button class="tab" role="tab" data-panel="panel-cleaned" aria-selected="true">Cleaned data</button>
+      <button class="tab" role="tab" data-panel="panel-original" aria-selected="false">Original data</button>
+      <button class="tab" role="tab" data-panel="panel-steps" aria-selected="false">What changed</button>
+      <button class="tab" role="tab" data-panel="panel-csv" aria-selected="false">Cleaned CSV</button>
+    </div>
+
+    <div id="panel-cleaned" role="tabpanel">
+      <div class="tablebox" id="cleanedTable"></div>
+      <p class="note" id="cleanedNote"></p>
+    </div>
+    <div id="panel-original" role="tabpanel" hidden>
+      <div class="tablebox" id="originalTable"></div>
+      <p class="note" id="originalNote"></p>
+    </div>
+    <div id="panel-steps" role="tabpanel" hidden>
+      <ul class="steps" id="stepsList"></ul>
+      <h2 style="margin-top:18px">Columns</h2>
+      <div class="badges" id="colBadges"></div>
+    </div>
+    <div id="panel-csv" role="tabpanel" hidden>
+      <div class="row">
+        <button class="btn" id="copyBtn" type="button">Copy cleaned CSV</button>
+        <span class="status" id="copyStatus" aria-live="polite"></span>
+      </div>
+      <textarea id="csvOut" readonly aria-label="Cleaned CSV text" spellcheck="false"></textarea>
+      <p class="note">Select all and copy, or use the button — then paste into a file, notebook, or spreadsheet.</p>
+    </div>
+  </section>
+</div>
+
+<script>
+"use strict";
+/* ---------- pure CSV + cleaning logic (testable outside the browser) ---------- */
+var NULL_TOKENS = {"":1,"na":1,"n/a":1,"null":1,"nan":1,"none":1,"nil":1,"-":1,"--":1};
+
+function parseCSV(text){
+  text = String(text).replace(/^﻿/, "");
+  var rows = [], row = [], field = "", inQ = false, i, c;
+  for (i = 0; i < text.length; i++){
+    c = text[i];
+    if (inQ){
+      if (c === '"'){
+        if (text[i+1] === '"'){ field += '"'; i++; } else { inQ = false; }
+      } else { field += c; }
+    } else if (c === '"'){ inQ = true; }
+    else if (c === ","){ row.push(field); field = ""; }
+    else if (c === "\n"){ row.push(field); rows.push(row); row = []; field = ""; }
+    else if (c !== "\r"){ field += c; }
+  }
+  if (field !== "" || row.length){ row.push(field); rows.push(row); }
+  return rows.filter(function(r){ return r.length > 1 || (r[0] !== "" && r[0] !== undefined); });
+}
+
+/* Find the real header row. Exports often open with comment lines (# ...),
+   blank lines, and metadata (e.g. "Generated on: ...") before the table starts.
+   Pick the first row within the first 20 lines whose column count equals the
+   file's most common column count, and which has no empty cells.
+   Rows above it are preamble; a verbatim repeat of it further down (some
+   legacy exports repeat the header mid-file) is dropped as stray. */
+function locateHeader(rows){
+  if (!rows.length) return 0;
+  var counts = {};
+  rows.forEach(function(r){ if (r.length > 1) counts[r.length] = (counts[r.length] || 0) + 1; });
+  var modeWidth = 1, best = 0;
+  Object.keys(counts).forEach(function(k){ if (counts[k] > best){ best = counts[k]; modeWidth = +k; } });
+  var limit = Math.min(rows.length, 20);
+  for (var i = 0; i < limit; i++){
+    var r = rows[i];
+    if (r.length !== modeWidth) continue;
+    var first = String(r[0] === undefined ? "" : r[0]).trim();
+    if (first.charAt(0) === "#") continue;
+    var hasBlank = r.some(function(v){ return v === null || v === undefined || String(v).trim() === ""; });
+    if (!hasBlank) return i;
+  }
+  return 0; /* fall back: first row is the header, as before */
+}
+
+function isHeaderRepeat(row, headerRow){
+  if (row.length !== headerRow.length) return false;
+  for (var i = 0; i < headerRow.length; i++){
+    if (String(row[i] === undefined ? "" : row[i]).trim() !== String(headerRow[i] === undefined ? "" : headerRow[i]).trim()) return false;
+  }
+  return true;
+}
+
+function serializeCSV(header, rows){
+  function esc(v){
+    if (v === null || v === undefined) return "";
+    var s = String(v);
+    return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+  }
+  return [header.map(esc).join(",")].concat(rows.map(function(r){ return r.map(esc).join(","); })).join("\n") + "\n";
+}
+
+function parseNum(v){
+  if (typeof v === "number") return isFinite(v) ? v : null;
+  if (v === null || v === undefined) return null;
+  var s = String(v).trim().replace(/[$€£,]/g, "").replace(/%$/, "");
+  if (s === "" || !/^-?\d*\.?\d+(e[-+]?\d+)?$/i.test(s)) return null;
+  var n = Number(s);
+  return isFinite(n) ? n : null;
+}
+
+var DATE_RE = /^\d{4}[-/]\d{1,2}[-/]\d{1,2}|\d{1,2}[-/]\d{1,2}[-/]\d{2,4}/;
+function isDateStr(v){
+  var s = String(v).trim();
+  return DATE_RE.test(s) && !isNaN(Date.parse(s));
+}
+
+function median(sorted){
+  var n = sorted.length; if (!n) return 0;
+  return n % 2 ? sorted[(n-1)/2] : (sorted[n/2-1] + sorted[n/2]) / 2;
+}
+function quantile(sorted, q){
+  if (!sorted.length) return 0;
+  var pos = (sorted.length - 1) * q, base = Math.floor(pos);
+  var rest = sorted[base+1] !== undefined ? sorted[base+1] - sorted[base] : 0;
+  return sorted[base] + rest * (pos - base);
+}
+function modeOf(vals){
+  var counts = {}, best = vals[0], bestN = 0;
+  vals.forEach(function(v){ var k = String(v); counts[k] = (counts[k]||0)+1; if (counts[k] > bestN){ bestN = counts[k]; best = v; } });
+  return best;
+}
+function cleanHeaderName(h, seen){
+  var s = String(h).trim().toLowerCase().replace(/[\s-]+/g, "_").replace(/[^a-z0-9_]/g, "").replace(/^_+|_+$/g, "") || "col";
+  if (seen[s] !== undefined){ seen[s]++; s = s + "_" + seen[s]; } else { seen[s] = 0; }
+  return s;
+}
+function fmtNum(n){ return Math.round(n * 1e6) / 1e6; }
+
+/* rawRows: array of arrays of strings; first row may be preamble (comment/metadata) — the real header is located by locateHeader(). */
+function cleanData(rawRows, headerIdx){
+  var steps = [];
+  function log(name, desc){ steps.push({step:name, description:desc}); }
+  if (!rawRows.length) throw new Error("The file has no rows.");
+  var hi = (typeof headerIdx === "number" && rawRows[headerIdx]) ? headerIdx : 0;
+  var origHeader = rawRows[hi].slice();
+  var width = origHeader.length;
+  var bodyRows = rawRows.slice(hi + 1).filter(function(r){ return !isHeaderRepeat(r, origHeader); });
+  var grid = bodyRows.map(function(r){
+    var out = [];
+    for (var i = 0; i < width; i++){
+      var v = (r[i] === undefined ? "" : String(r[i])).trim();
+      out.push(NULL_TOKENS[v.toLowerCase()] ? null : v);
+    }
+    return out;
+  });
+  if (hi > 0) log("skip_preamble", "Skipped " + hi + " preamble row(s) (comments/metadata) above the header.");
+  var origRowsCount = grid.length;
+
+  /* 1. drop empty rows & columns */
+  var beforeRows = grid.length;
+  grid = grid.filter(function(r){ return r.some(function(v){ return v !== null; }); });
+  if (beforeRows - grid.length) log("remove_empty_rows", "Removed " + (beforeRows - grid.length) + " completely empty rows.");
+  var keepCols = [];
+  for (var c = 0; c < width; c++){
+    var allNull = grid.every(function(r){ return r[c] === null; });
+    if (!allNull) keepCols.push(c);
+    else log("drop_empty_column", "Dropped empty column '" + origHeader[c] + "'.");
+  }
+  var header = keepCols.map(function(i){ return origHeader[i]; });
+  grid = grid.map(function(r){ return keepCols.map(function(i){ return r[i]; }); });
+
+  /* 2. clean column names */
+  var seen = {};
+  var newHeader = header.map(function(h){ return cleanHeaderName(h, seen); });
+  log("rename_columns", "Cleaned column names to lowercase snake_case (e.g. 'User ID' → 'user_id').");
+
+  /* 3. per-column: type detection, drop mostly-empty, fill missing */
+  var colTypes = []; /* 'number' | 'date' | 'text' */
+  var finalCols = [];
+  header.forEach(function(_h, ci){
+    var vals = grid.map(function(r){ return r[ci]; }).filter(function(v){ return v !== null; });
+    var missingPct = grid.length ? 1 - vals.length / grid.length : 0;
+    if (missingPct > 0.5){
+      log("drop_column_mostly_missing", "Dropped '" + newHeader[ci] + "' (" + Math.round(missingPct*100) + "% missing).");
+      return;
+    }
+    var numCount = 0, dateCount = 0;
+    vals.forEach(function(v){ if (parseNum(v) !== null) numCount++; if (isDateStr(v)) dateCount++; });
+    var type = "text";
+    if (vals.length && numCount / vals.length >= 0.8) type = "number";
+    else if (vals.length && dateCount / vals.length >= 0.8) type = "date";
+    colTypes[finalCols.length] = type;
+    finalCols.push(ci);
+    if (missingPct === 0) return;
+    if (type === "number"){
+      var nums = vals.map(parseNum).filter(function(n){ return n !== null; }).sort(function(a,b){ return a-b; });
+      var med = median(nums);
+      grid.forEach(function(r){ if (r[ci] === null || parseNum(r[ci]) === null) r[ci] = med; });
+      log("fill_missing_number", "Filled missing values in '" + newHeader[ci] + "' with the median (" + med + ").");
+    } else {
+      var m = modeOf(vals);
+      grid.forEach(function(r){ if (r[ci] === null) r[ci] = m; });
+      log("fill_missing_text", "Filled missing values in '" + newHeader[ci] + "' with the most common value ('" + m + "').");
+    }
+  });
+  header = finalCols.map(function(ci){ return newHeader[ci]; });
+  grid = grid.map(function(r){ return finalCols.map(function(ci){ return r[ci]; }); });
+  var types = colTypes.slice();
+
+  /* convert numeric columns to real numbers */
+  types.forEach(function(t, ci){
+    if (t === "number") grid.forEach(function(r){ var n = parseNum(r[ci]); if (n !== null) r[ci] = n; });
+  });
+
+  /* 4. duplicate rows */
+  var seenRows = {}, deduped = [];
+  grid.forEach(function(r){
+    var k = JSON.stringify(r);
+    if (!seenRows[k]){ seenRows[k] = 1; deduped.push(r); }
+  });
+  if (grid.length - deduped.length) log("remove_duplicates", "Removed " + (grid.length - deduped.length) + " duplicate rows.");
+  grid = deduped;
+
+  /* 5. cap outliers (IQR), then 6. standardize numbers */
+  types.forEach(function(t, ci){
+    if (t !== "number") return;
+    var sorted = grid.map(function(r){ return r[ci]; }).sort(function(a,b){ return a-b; });
+    var q1 = quantile(sorted, 0.25), q3 = quantile(sorted, 0.75), iqr = q3 - q1;
+    if (iqr > 0){
+      var lo = q1 - 1.5 * iqr, hi = q3 + 1.5 * iqr, capped = 0;
+      grid.forEach(function(r){ if (r[ci] < lo){ r[ci] = lo; capped++; } else if (r[ci] > hi){ r[ci] = hi; capped++; } });
+      if (capped) log("cap_outliers", "Capped " + capped + " outliers in '" + header[ci] + "' to [" + fmtNum(lo) + ", " + fmtNum(hi) + "].");
+    }
+    var mean = grid.reduce(function(s,r){ return s + r[ci]; }, 0) / (grid.length || 1);
+    var variance = grid.length > 1 ? grid.reduce(function(s,r){ return s + (r[ci]-mean)*(r[ci]-mean); }, 0) / (grid.length - 1) : 0;
+    var sd = Math.sqrt(variance);
+    if (sd > 0){
+      grid.forEach(function(r){ r[ci] = fmtNum((r[ci] - mean) / sd); });
+      log("standardize", "Standardized '" + header[ci] + "' (mean 0, std 1).");
+    }
+  });
+
+  /* 7. one-hot encode low-cardinality text columns */
+  var outHeader = [], outRows = grid.map(function(){ return []; });
+  header.forEach(function(h, ci){
+    if (types[ci] === "text"){
+      var uniq = [];
+      grid.forEach(function(r){ if (uniq.indexOf(r[ci]) === -1) uniq.push(r[ci]); });
+      /* Cardinality guard: never explode near-unique columns (IDs, emails, names)
+         into sparse dummy columns; and cap the category count absolutely. */
+      var uniqueRatio = grid.length ? uniq.length / grid.length : 0;
+      if (uniq.length > 1 && uniq.length <= 15 && uniqueRatio <= 0.5){
+        uniq.forEach(function(u){
+          outHeader.push(h + "_" + String(u).replace(/\s+/g, "_"));
+          grid.forEach(function(r, ri){ outRows[ri].push(r[ci] === u ? 1 : 0); });
+        });
+        log("one_hot_encode", "One-hot encoded '" + h + "' (" + uniq.length + " categories → " + uniq.length + " columns).");
+        return;
+      }
+      if (uniq.length > 1) log("keep_text", "Kept '" + h + "' as text (" + uniq.length + " distinct values — too many, or too unique, to one-hot encode).");
+    }
+    outHeader.push(h);
+    grid.forEach(function(r, ri){ outRows[ri].push(r[ci]); });
+  });
+
+  return {
+    originalHeader: origHeader,
+    originalRows: bodyRows,
+    cleanedHeader: outHeader,
+    cleanedRows: outRows,
+    steps: steps,
+    originalShape: [origRowsCount, origHeader.length],
+    cleanedShape: [outRows.length, outHeader.length]
+  };
+}
+
+function cleanCSVText(text){
+  var rows = parseCSV(text);
+  var result = cleanData(rows, locateHeader(rows));
+  result.csv = serializeCSV(result.cleanedHeader, result.cleanedRows);
+  return result;
+}
+
+if (typeof module !== "undefined" && module.exports){
+  module.exports = { parseCSV: parseCSV, serializeCSV: serializeCSV, cleanData: cleanData, cleanCSVText: cleanCSVText, locateHeader: locateHeader };
+}
+
+/* ---------- browser UI (skipped when run under Node for tests) ---------- */
+if (typeof document !== "undefined"){
+  var $ = function(id){ return document.getElementById(id); };
+  var dropzone = $("dropzone"), fileInput = $("fileInput"), statusEl = $("status");
+  var PREVIEW_MAX = 100;
+
+  function esc(s){
+    return String(s === null || s === undefined ? "" : s).replace(/[&<>"']/g, function(c){
+      return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c];
+    });
+  }
+  function renderTable(el, header, rows){
+    var shown = rows.slice(0, PREVIEW_MAX);
+    var html = "<table><thead><tr>" + header.map(function(h){ return "<th>" + esc(h) + "</th>"; }).join("") + "</tr></thead><tbody>";
+    shown.forEach(function(r){
+      html += "<tr>" + header.map(function(_h, ci){ return "<td>" + esc(r[ci]) + "</td>"; }).join("") + "</tr>";
+    });
+    el.innerHTML = html + "</tbody></table>";
+    return rows.length > PREVIEW_MAX ? "Showing first " + PREVIEW_MAX + " of " + rows.length.toLocaleString() + " rows." : "";
+  }
+  function statTile(k, v, d){
+    return '<div class="stat"><div class="k">' + esc(k) + '</div><div class="v">' + esc(v) + '</div>' + (d ? '<div class="d">' + esc(d) + "</div>" : "") + "</div>";
+  }
+
+  function showResult(result, label){
+    $("resultsCard").hidden = false;
+    $("resultsTitle").textContent = "Cleaned: " + label;
+    var rowDelta = result.cleanedShape[0] - result.originalShape[0];
+    var colDelta = result.cleanedShape[1] - result.originalShape[1];
+    $("stats").innerHTML =
+      statTile("Rows before", result.originalShape[0].toLocaleString(), "") +
+      statTile("Rows after", result.cleanedShape[0].toLocaleString(), rowDelta ? (rowDelta > 0 ? "+" : "") + rowDelta + " vs before" : "no rows removed") +
+      statTile("Columns before", result.originalShape[1], "") +
+      statTile("Columns after", result.cleanedShape[1], colDelta ? (colDelta > 0 ? "+" : "") + colDelta + " vs before" : "no change") +
+      statTile("Changes made", result.steps.length, "steps logged below");
+
+    $("cleanedNote").textContent = renderTable($("cleanedTable"), result.cleanedHeader, result.cleanedRows);
+    $("originalNote").textContent = renderTable($("originalTable"), result.originalHeader, result.originalRows);
+
+    $("stepsList").innerHTML = result.steps.length
+      ? result.steps.map(function(s){ return "<li><span><strong>" + esc(s.step) + "</strong></span><span class='desc'>" + esc(s.description) + "</span></li>"; }).join("")
+      : "<li>No changes were needed — this data was already clean.</li>";
+
+    var orig = {}, clean = {};
+    result.originalHeader.forEach(function(h){ orig[h] = 1; });
+    result.cleanedHeader.forEach(function(h){ clean[h] = 1; });
+    var badges = "";
+    result.originalHeader.forEach(function(h){ if (!clean[h]) badges += '<span class="badge dropped">' + esc(h) + " removed</span>"; });
+    result.cleanedHeader.forEach(function(h){ if (!orig[h]) badges += '<span class="badge added">' + esc(h) + " new</span>"; });
+    $("colBadges").innerHTML = badges || '<span class="badge">column names cleaned — see “What changed”</span>';
+
+    $("csvOut").value = result.csv;
+    $("copyStatus").textContent = "";
+    statusEl.textContent = "Done — cleaned in your browser, nothing was uploaded.";
+    statusEl.className = "status ok";
+  }
+
+  function handleText(text, label){
+    try {
+      var result = cleanCSVText(text);
+      $("fileline").textContent = label;
+      showResult(result, label);
+    } catch (err) {
+      statusEl.textContent = "Could not clean that file: " + err.message;
+      statusEl.className = "status err";
+    }
+  }
+  function handleFile(file){
+    if (!file) return;
+    if (file.size > 50 * 1024 * 1024){ statusEl.textContent = "That file is over 50 MB — try a smaller one."; statusEl.className = "status err"; return; }
+    var reader = new FileReader();
+    reader.onload = function(){ handleText(String(reader.result), file.name); };
+    reader.onerror = function(){ statusEl.textContent = "Sorry, that file could not be read."; statusEl.className = "status err"; };
+    reader.readAsText(file);
+  }
+
+  dropzone.addEventListener("click", function(){ fileInput.click(); });
+  dropzone.addEventListener("keydown", function(e){ if (e.key === "Enter" || e.key === " "){ e.preventDefault(); fileInput.click(); } });
+  fileInput.addEventListener("change", function(){ handleFile(fileInput.files[0]); });
+
+  ["dragenter", "dragover"].forEach(function(ev){
+    window.addEventListener(ev, function(e){ e.preventDefault(); dropzone.classList.add("drag"); });
+  });
+  ["dragleave", "drop"].forEach(function(ev){
+    window.addEventListener(ev, function(e){
+      e.preventDefault();
+      if (ev === "drop" || e.relatedTarget === null) dropzone.classList.remove("drag");
+    });
+  });
+  window.addEventListener("drop", function(e){
+    if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0]) handleFile(e.dataTransfer.files[0]);
+  });
+
+  document.querySelectorAll(".tab").forEach(function(tab){
+    tab.addEventListener("click", function(){
+      document.querySelectorAll(".tab").forEach(function(t){ t.setAttribute("aria-selected", t === tab ? "true" : "false"); });
+      ["panel-cleaned","panel-original","panel-steps","panel-csv"].forEach(function(id){ $(id).hidden = id !== tab.dataset.panel; });
+    });
+  });
+
+  $("copyBtn").addEventListener("click", function(){
+    var out = $("csvOut");
+    function done(ok){ $("copyStatus").textContent = ok ? "Copied — paste it into any file or app." : "Copy failed — select the text below and copy it manually."; }
+    if (navigator.clipboard && navigator.clipboard.writeText){
+      navigator.clipboard.writeText(out.value).then(function(){ done(true); }, function(){ out.select(); done(false); });
+    } else { out.select(); done(document.execCommand && document.execCommand("copy")); }
+  });
+
+  /* Start with a realistic sample already cleaned, so the page shows what it does. */
+  var SAMPLE = [
+    "User ID,User Name,Age,Salary ($),Category,Empty Column",
+    "1, Alice ,25,50000,A,",
+    "2,Bob,30,60000,B,",
+    "2,Bob,30,60000,B,",
+    "3,, ,70000,,",
+    "4,Charlie,200,,C,",
+    "5,Dana,28,65000,A,",
+    "6,Eve,NA,72000,B,"
+  ].join("\n");
+  handleText(SAMPLE, "sample data (drop your own CSV to replace this)");
+  $("fileline").textContent = "sample data — drop your own CSV to replace this";
+}
+</script>

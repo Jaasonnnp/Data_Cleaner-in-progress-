@@ -1,0 +1,444 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>CSV Data Cleaner</title>
+    <style>
+        :root {
+            --bg: #0d1117;
+            --bg-elevated: #161b22;
+            --border: #30363d;
+            --text: #e6edf3;
+            --text-muted: #8b949e;
+            --accent: #58a6ff;
+            --accent-hover: #79c0ff;
+            --success: #3fb950;
+            --warning: #d29922;
+            --danger: #f85149;
+            --code-bg: #161b22;
+        }
+        @media (prefers-color-scheme: light) {
+            :root {
+                --bg: #ffffff;
+                --bg-elevated: #f6f8fa;
+                --border: #d0d7de;
+                --text: #24292f;
+                --text-muted: #656d76;
+                --accent: #0969da;
+                --accent-hover: #0860ca;
+                --success: #2da44e;
+                --warning: #9a6700;
+                --danger: #cf222e;
+                --code-bg: #f6f8fa;
+            }
+        }
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+            background: var(--bg);
+            color: var(--text);
+            line-height: 1.6;
+            min-height: 100vh;
+        }
+        .container { max-width: 1400px; margin: 0 auto; padding: 24px; }
+        header { margin-bottom: 32px; }
+        h1 { font-size: 2rem; font-weight: 600; letter-spacing: -0.02em; }
+        .subtitle { color: var(--text-muted); margin-top: 4px; }
+        .card {
+            background: var(--bg-elevated);
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            padding: 24px;
+            margin-bottom: 24px;
+        }
+        .card h2 { font-size: 1.1rem; font-weight: 600; margin-bottom: 16px; }
+        .upload-area {
+            border: 2px dashed var(--border);
+            border-radius: 8px;
+            padding: 48px 24px;
+            text-align: center;
+            cursor: pointer;
+            transition: border-color 0.2s, background 0.2s;
+        }
+        .upload-area:hover, .upload-area.dragover {
+            border-color: var(--accent);
+            background: rgba(88, 166, 255, 0.05);
+        }
+        .upload-area input { display: none; }
+        .upload-icon { font-size: 3rem; margin-bottom: 12px; }
+        .btn {
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            padding: 10px 20px;
+            border-radius: 6px;
+            font-size: 0.9rem;
+            font-weight: 500;
+            border: none;
+            cursor: pointer;
+            transition: all 0.15s;
+        }
+        .btn-primary {
+            background: var(--accent);
+            color: white;
+        }
+        .btn-primary:hover { background: var(--accent-hover); }
+        .btn-primary:disabled { opacity: 0.5; cursor: not-allowed; }
+        .btn-secondary {
+            background: var(--bg);
+            color: var(--text);
+            border: 1px solid var(--border);
+        }
+        .btn-secondary:hover { background: var(--bg-elevated); }
+        .status { padding: 12px 16px; border-radius: 6px; margin: 16px 0; display: none; }
+        .status.success { background: rgba(63, 185, 80, 0.15); border: 1px solid var(--success); color: var(--success); display: block; }
+        .status.error { background: rgba(248, 81, 73, 0.15); border: 1px solid var(--danger); color: var(--danger); display: block; }
+        .status.info { background: rgba(88, 166, 255, 0.15); border: 1px solid var(--accent); color: var(--accent); display: block; }
+        .loading { display: none; align-items: center; gap: 12px; }
+        .loading.show { display: flex; }
+        .spinner {
+            width: 20px; height: 20px;
+            border: 2px solid var(--border);
+            border-top-color: var(--accent);
+            border-radius: 50%;
+            animation: spin 0.8s linear infinite;
+        }
+        @keyframes spin { to { transform: rotate(360deg); } }
+        .tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border); margin-bottom: 16px; overflow-x: auto; }
+        .tab {
+            padding: 10px 16px;
+            background: none;
+            border: none;
+            color: var(--text-muted);
+            font-size: 0.9rem;
+            font-weight: 500;
+            cursor: pointer;
+            border-bottom: 2px solid transparent;
+            margin-bottom: -1px;
+            transition: all 0.15s;
+            white-space: nowrap;
+        }
+        .tab:hover { color: var(--text); }
+        .tab.active { color: var(--accent); border-bottom-color: var(--accent); }
+        .tab-panel { display: none; }
+        .tab-panel.active { display: block; animation: fadeIn 0.2s; }
+        @keyframes fadeIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+        table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+        th, td { padding: 10px 12px; text-align: left; border-bottom: 1px solid var(--border); }
+        th { background: var(--bg); font-weight: 600; color: var(--text-muted); position: sticky; top: 0; z-index: 1; }
+        tr:hover td { background: rgba(88, 166, 255, 0.03); }
+        .table-wrapper { max-height: 500px; overflow: auto; border: 1px solid var(--border); border-radius: 8px; }
+        .report-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 16px; }
+        .report-item { background: var(--bg); padding: 16px; border-radius: 8px; border: 1px solid var(--border); }
+        .report-item h3 { font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-muted); margin-bottom: 8px; }
+        .report-item .value { font-size: 1.5rem; font-weight: 600; color: var(--accent); }
+        .step-list { max-height: 300px; overflow-y: auto; }
+        .step-item { padding: 12px; border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; gap: 16px; }
+        .step-item:last-child { border-bottom: none; }
+        .step-info { flex: 1; min-width: 0; }
+        .step-name { font-weight: 500; font-size: 0.85rem; }
+        .step-desc { font-size: 0.8rem; color: var(--text-muted); margin-top: 2px; }
+        .step-shape { color: var(--text-muted); font-family: monospace; font-size: 0.8rem; white-space: nowrap; }
+        .comparison-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
+        @media (max-width: 900px) { .comparison-grid { grid-template-columns: 1fr; } }
+        .col-info { font-size: 0.8rem; color: var(--text-muted); margin-top: 4px; }
+        .badge { display: inline-block; padding: 2px 8px; border-radius: 4px; font-size: 0.7rem; font-weight: 600; text-transform: uppercase; }
+        .badge-added { background: rgba(63, 185, 80, 0.2); color: var(--success); }
+        .badge-removed { background: rgba(248, 81, 73, 0.2); color: var(--danger); }
+        .badge-changed { background: rgba(88, 166, 255, 0.2); color: var(--accent); }
+        .badge-same { background: var(--border); color: var(--text-muted); }
+        .download-btn { margin-top: 16px; }
+        .empty-state { text-align: center; padding: 60px 20px; color: var(--text-muted); }
+        .empty-state svg { width: 64px; height: 64px; margin-bottom: 16px; opacity: 0.5; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <header>
+            <h1>CSV Data Cleaner</h1>
+            <p class="subtitle">Clean, transform, and prepare CSV files for machine learning</p>
+        </header>
+
+        <div class="card" id="uploadCard">
+            <h2>Upload CSV</h2>
+            <div class="upload-area" id="uploadArea">
+                <div class="upload-icon">📁</div>
+                <p>Drag & drop a CSV file here, or click to browse</p>
+                <p class="col-info">Max 50MB · Supports: .csv</p>
+                <input type="file" id="fileInput" accept=".csv">
+            </div>
+            <div class="status" id="status"></div>
+            <div class="loading" id="loading">
+                <div class="spinner"></div>
+                <span>Cleaning data...</span>
+            </div>
+            <button class="btn btn-primary" id="cleanBtn" disabled>Clean Data</button>
+            <button class="btn btn-secondary download-btn" id="downloadBtn" style="display:none; margin-left:12px;">Download Cleaned CSV</button>
+        </div>
+
+        <div class="card" id="resultsCard" style="display:none;">
+            <div class="tabs" id="tabs">
+                <button class="tab active" data-tab="overview">Overview</button>
+                <button class="tab" data-tab="original">Original Data</button>
+                <button class="tab" data-tab="cleaned">Cleaned Data</button>
+                <button class="tab" data-tab="steps">Cleaning Steps</button>
+                <button class="tab" data-tab="report">Report</button>
+            </div>
+
+            <div class="tab-panel active" id="panel-overview">
+                <div class="report-grid" id="overviewGrid"></div>
+                <div class="comparison-grid" id="columnsComparison"></div>
+            </div>
+
+            <div class="tab-panel" id="panel-original">
+                <div class="table-wrapper" id="originalTable"></div>
+            </div>
+
+            <div class="tab-panel" id="panel-cleaned">
+                <div class="table-wrapper" id="cleanedTable"></div>
+            </div>
+
+            <div class="tab-panel" id="panel-steps">
+                <div class="step-list" id="stepsList"></div>
+            </div>
+
+            <div class="tab-panel" id="panel-report">
+                <pre id="reportJson" style="background: var(--code-bg); padding: 16px; border-radius: 8px; overflow: auto; font-size: 0.8rem; max-height: 500px;"></pre>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const uploadArea = document.getElementById('uploadArea');
+        const fileInput = document.getElementById('fileInput');
+        const cleanBtn = document.getElementById('cleanBtn');
+        const downloadBtn = document.getElementById('downloadBtn');
+        const status = document.getElementById('status');
+        const loading = document.getElementById('loading');
+        const resultsCard = document.getElementById('resultsCard');
+        const tabs = document.querySelectorAll('.tab');
+        const panels = document.querySelectorAll('.tab-panel');
+
+        let cleanedData = null;
+        let cleanedCSV = null;
+
+        // Upload handling
+        uploadArea.addEventListener('click', () => fileInput.click());
+        uploadArea.addEventListener('dragover', (e) => {
+            e.preventDefault();
+            uploadArea.classList.add('dragover');
+        });
+        uploadArea.addEventListener('dragleave', () => uploadArea.classList.remove('dragover'));
+        uploadArea.addEventListener('drop', (e) => {
+            e.preventDefault();
+            uploadArea.classList.remove('dragover');
+            if (e.dataTransfer.files[0]) handleFile(e.dataTransfer.files[0]);
+        });
+        fileInput.addEventListener('change', (e) => {
+            if (e.target.files[0]) handleFile(e.target.files[0]);
+        });
+
+        function handleFile(file) {
+            if (!file.name.endsWith('.csv')) {
+                showStatus('Please select a CSV file', 'error');
+                return;
+            }
+            if (file.size > 50 * 1024 * 1024) {
+                showStatus('File too large (max 50MB)', 'error');
+                return;
+            }
+            showStatus(`Selected: ${file.name} (${(file.size/1024).toFixed(1)} KB)`, 'info');
+            cleanBtn.disabled = false;
+            cleanBtn.dataset.file = URL.createObjectURL(file);
+            cleanBtn.dataset.filename = file.name;
+        }
+
+        cleanBtn.addEventListener('click', async () => {
+            const file = fileInput.files[0];
+            if (!file) return;
+
+            loading.classList.add('show');
+            cleanBtn.disabled = true;
+            status.style.display = 'none';
+
+            const formData = new FormData();
+            formData.append('file', file);
+
+            try {
+                const res = await fetch('/api/clean', {
+                    method: 'POST',
+                    body: formData
+                });
+                const result = await res.json();
+                if (!res.ok) throw new Error(result.error || 'Cleaning failed');
+
+                cleanedData = result;
+                cleanedCSV = arrayToCSV(result.cleaned_data);
+
+                showStatus('✅ Cleaning complete!', 'success');
+                resultsCard.style.display = 'block';
+                downloadBtn.style.display = 'inline-flex';
+                renderAll(result);
+            } catch (err) {
+                showStatus(`❌ ${err.message}`, 'error');
+            } finally {
+                loading.classList.remove('show');
+                cleanBtn.disabled = false;
+            }
+        });
+
+        downloadBtn.addEventListener('click', () => {
+            if (!cleanedCSV) return;
+            const blob = new Blob([cleanedCSV], { type: 'text/csv' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = 'cleaned_' + (cleanBtn.dataset.filename || 'data.csv');
+            a.click();
+            URL.revokeObjectURL(url);
+        });
+
+        // Tabs
+        tabs.forEach(tab => {
+            tab.addEventListener('click', () => {
+                tabs.forEach(t => t.classList.remove('active'));
+                panels.forEach(p => p.classList.remove('active'));
+                tab.classList.add('active');
+                document.getElementById('panel-' + tab.dataset.tab).classList.add('active');
+            });
+        });
+
+        function showStatus(msg, type) {
+            status.textContent = msg;
+            status.className = 'status ' + type;
+        }
+
+        function renderAll(result) {
+            renderOverview(result);
+            renderTable('originalTable', result.comparison.original_sample, result.comparison.original_columns);
+            renderTable('cleanedTable', result.comparison.cleaned_sample, result.comparison.cleaned_columns);
+            renderSteps(result.report.steps);
+            document.getElementById('reportJson').textContent = JSON.stringify(result.report, null, 2);
+        }
+
+        function renderOverview(result) {
+            const r = result.report;
+            const origRows = r.original_shape[0];
+            const origCols = r.original_shape[1];
+            const finalRows = r.final_shape[0];
+            const finalCols = r.final_shape[1];
+
+            document.getElementById('overviewGrid').innerHTML = `
+                <div class="report-item">
+                    <h3>Original Rows</h3>
+                    <div class="value">${origRows.toLocaleString()}</div>
+                </div>
+                <div class="report-item">
+                    <h3>Final Rows</h3>
+                    <div class="value">${finalRows.toLocaleString()}</div>
+                </div>
+                <div class="report-item">
+                    <h3>Original Columns</h3>
+                    <div class="value">${origCols}</div>
+                </div>
+                <div class="report-item">
+                    <h3>Final Columns</h3>
+                    <div class="value">${finalCols}</div>
+                </div>
+                <div class="report-item">
+                    <h3>Rows Changed</h3>
+                    <div class="value">${(finalRows - origRows).toLocaleString()}</div>
+                </div>
+                <div class="report-item">
+                    <h3>Columns Changed</h3>
+                    <div class="value">${finalCols - origCols}</div>
+                </div>
+                <div class="report-item">
+                    <h3>Cleaning Steps</h3>
+                    <div class="value">${r.steps.length}</div>
+                </div>
+            `;
+
+            // Column comparison
+            const origColsList = result.comparison.original_columns;
+            const cleanColsList = result.comparison.cleaned_columns;
+            const origSet = new Set(origColsList);
+            const cleanSet = new Set(cleanColsList);
+
+            let colHtml = '<div class="report-item" style="grid-column: 1/-1;"><h3>Column Changes</h3><div style="display:flex; flex-wrap:wrap; gap:6px;">';
+            [...origSet].forEach(c => {
+                const cls = cleanSet.has(c) ? 'badge-same' : 'badge-removed';
+                colHtml += `<span class="badge ${cls}">${escapeHtml(c)}</span>`;
+            });
+            [...cleanSet].filter(c => !origSet.has(c)).forEach(c => {
+                colHtml += `<span class="badge badge-added">${escapeHtml(c)}</span>`;
+            });
+            colHtml += '</div></div>';
+            document.getElementById('columnsComparison').innerHTML = colHtml;
+        }
+
+        function renderTable(containerId, data, columns) {
+            const container = document.getElementById(containerId);
+            if (!data || data.length === 0) {
+                container.innerHTML = '<div class="empty-state">No data to display</div>';
+                return;
+            }
+            let html = '<table><thead><tr>';
+            columns.forEach(c => html += `<th>${escapeHtml(c)}</th>`);
+            html += '</tr></thead><tbody>';
+            data.forEach(row => {
+                html += '<tr>';
+                columns.forEach(c => {
+                    const val = row[c];
+                    html += `<td>${escapeHtml(val === null || val === undefined ? '' : String(val))}</td>`;
+                });
+                html += '</tr>';
+            });
+            html += '</tbody></table>';
+            container.innerHTML = html;
+        }
+
+        function renderSteps(steps) {
+            const container = document.getElementById('stepsList');
+            if (!steps.length) {
+                container.innerHTML = '<div class="empty-state">No cleaning steps recorded</div>';
+                return;
+            }
+            let html = '';
+            steps.forEach(s => {
+                html += `<div class="step-item">
+                    <div class="step-info">
+                        <div class="step-name">${escapeHtml(s.step)}</div>
+                        <div class="step-desc">${escapeHtml(s.description)}</div>
+                    </div>
+                    <div class="step-shape">
+                        ${s.before_shape ? s.before_shape.join('×') : '—'} →
+                        ${s.after_shape ? s.after_shape.join('×') : '—'}
+                    </div>
+                </div>`;
+            });
+            container.innerHTML = html;
+        }
+
+        function arrayToCSV(data) {
+            if (!data.length) return '';
+            const headers = Object.keys(data[0]);
+            const rows = data.map(obj => headers.map(h => {
+                const v = obj[h];
+                if (v === null || v === undefined) return '';
+                const s = String(v);
+                return s.includes(',') || s.includes('"') || s.includes('\n')
+                    ? '"' + s.replace(/"/g, '""') + '"' : s;
+            }).join(','));
+            return [headers.join(','), ...rows].join('\n');
+        }
+
+        function escapeHtml(str) {
+            return String(str).replace(/[&<>"']/g, c => ({
+                '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+            })[c]);
+        }
+    </script>
+</body>
+</html>
