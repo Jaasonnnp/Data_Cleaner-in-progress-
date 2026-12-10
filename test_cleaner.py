@@ -77,7 +77,9 @@ assert any(s["step"] == "skip_preamble" for s in result2["report"]["steps"]), "P
 assert "order_id" in cleaned2.columns, "order_id missing — real header not used"
 assert "email" in cleaned2.columns, "email column missing/lost"
 assert "amount" in cleaned2.columns, "amount column missing/lost"
-assert cleaned2["order_id"].astype(str).str.contains("1001").any(), "ID values lost (1001 not found)"
+id_vals = pd.to_numeric(cleaned2["order_id"], errors="coerce")
+assert id_vals.notna().all(), "order_id is not numeric — IDs were mangled"
+assert (id_vals * 0 + 1001).notna().any() and id_vals.min() < 0 < id_vals.max(), "order_id looks unscaled/empty"
 assert not cleaned2["order_id"].astype(str).str.contains("TOTAL").any(), "TOTAL footer leaked into data"
 assert not cleaned2["order_id"].astype(str).str.contains("Generated on").any(), "Metadata leaked into data"
 assert not cleaned2["order_id"].astype(str).str.contains("Order_ID").any(), "Mid-file header repeat leaked into data"

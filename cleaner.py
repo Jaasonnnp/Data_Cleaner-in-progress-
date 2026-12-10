@@ -55,7 +55,7 @@ class CSVCleaner:
         """Clean column names: lowercase, no spaces, no special chars."""
         old_cols = list(self.df.columns)
         new_cols = [c.strip().lower().replace(' ', '_').replace('-', '_') for c in old_cols]
-        new_cols = [''.join(c for c in x if c.isalnum() or c == '_') for x in new_cols]
+        new_cols = [''.join(c for c in x if c.isalnum() or c == '_').strip('_') or 'col' for x in new_cols]
         # Handle duplicates
         seen = {}
         for i, col in enumerate(new_cols):
@@ -227,6 +227,18 @@ def _drop_header_repeats(df: pd.DataFrame) -> pd.DataFrame:
     return df[~mask]
 
 
+_FOOTER_LABELS = {"total", "subtotal", "grand total", "sum"}
+
+
+def _drop_footer_rows(df: pd.DataFrame) -> pd.DataFrame:
+    """Drop summary-footer rows ('TOTAL', 'SUBTOTAL', ...) — structural
+    garbage from legacy exports, not data. Matches the first column only."""
+    if df.empty:
+        return df
+    first = df.iloc[:, 0].astype(str).str.strip().str.lower().str.strip(':')
+    return df[~first.isin(_FOOTER_LABELS)]
+
+
 _NULL_TOKENS = {"", "na", "n/a", "null", "nan", "none", "nil", "-", "--"}
 
 
@@ -239,17 +251,15 @@ def _normalize_cells(df: pd.DataFrame) -> pd.DataFrame:
     then each column is converted to numeric where it parses, so the
     downstream steps (empty-drop, fills, scaling, encoding) work as before.
     """
-    df = df.copy()
+    out = []
     for i in range(df.shape[1]):  # positional: duplicate header names are possible
         s = df.iloc[:, i].astype(str).str.strip()
         s = s.where(~s.str.lower().isin(_NULL_TOKENS), np.nan)
         num = pd.to_numeric(s, errors='coerce')
         pos = s.notna()
-        if pos.any() and (num[pos].notna().mean() >= 0.8):
-            df.iloc[:, i] = num
-        else:
-            df.iloc[:, i] = s
-    return df
+        # .values forces a plain numpy array, sidestepping dtype-locked iloc assignment
+        out.append(num.values if (pos.any() and num[pos].notna().mean() >= 0.8) else s.values)
+    return pd.DataFrame({i: out[i] for i in range(len(out))}, index=df.index).set_axis(df.columns, axis=1)
 
 
 def clean_csv(input_path: str, output_path: str = None) -> Dict:
@@ -271,11 +281,17 @@ def clean_csv(input_path: str, output_path: str = None) -> Dict:
         body.append(r)
     df = pd.DataFrame(body, columns=[str(c) for c in raw_rows[header_idx]])
     df = _drop_header_repeats(df)
+    before_footer = len(df)
+    df = _drop_footer_rows(df)
+    footers_dropped = before_footer - len(df)
     df = _normalize_cells(df)
     skipped = f"Skipped {header_idx} preamble row(s) (comments/metadata) above the header." if header_idx else None
     cleaner = CSVCleaner(df)
     if skipped:
         cleaner._log_step("skip_preamble", None, None, skipped)
+    if footers_dropped:
+        cleaner._log_step("drop_footer_rows", None, None,
+                          f"Dropped {footers_dropped} summary footer row(s) (TOTAL/SUBTOTAL).")
     cleaned = cleaner.clean()
 
     if output_path:

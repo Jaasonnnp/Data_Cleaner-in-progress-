@@ -177,6 +177,15 @@ function locateHeader(rows){
   return 0; /* fall back: first row is the header, as before */
 }
 
+/* Summary-footer labels (TOTAL, SUBTOTAL, ...) in the first column mark
+   structural garbage from legacy exports, not data. */
+var FOOTER_LABELS = {"total":1, "subtotal":1, "grand total":1, "sum":1};
+
+function isFooterRow(row){
+  var first = String(row[0] === undefined ? "" : row[0]).trim().replace(/:+$/, "").toLowerCase();
+  return !!FOOTER_LABELS[first];
+}
+
 function isHeaderRepeat(row, headerRow){
   if (row.length !== headerRow.length) return false;
   for (var i = 0; i < headerRow.length; i++){
@@ -197,8 +206,13 @@ function serializeCSV(header, rows){
 function parseNum(v){
   if (typeof v === "number") return isFinite(v) ? v : null;
   if (v === null || v === undefined) return null;
-  var s = String(v).trim().replace(/[$€£,]/g, "").replace(/%$/, "");
-  if (s === "" || !/^-?\d*\.?\d+(e[-+]?\d+)?$/i.test(s)) return null;
+  var s = String(v).trim();
+  s = s.replace(/^(USD|EUR|GBP|JPY|CHF|CAD|AUD|[$€£¥])\s*/i, "").replace(/\s*(USD|EUR|GBP|JPY|CHF|CAD|AUD|[$€£¥])$/i, "");
+  s = s.replace(/%$/, "").trim();
+  if (s === "") return null;
+  if (/^-?\d{1,3}(\.\d{3})+(,\d+)?$/.test(s) || /^-?\d+,\d+$/.test(s)) s = s.replace(/\./g, "").replace(",", "."); /* European: 1.450,75 */
+  else s = s.replace(/,/g, ""); /* US thousands: 3,200.00 */
+  if (!/^-?\d*\.?\d+(e[-+]?\d+)?$/i.test(s)) return null;
   var n = Number(s);
   return isFinite(n) ? n : null;
 }
@@ -239,7 +253,10 @@ function cleanData(rawRows, headerIdx){
   var hi = (typeof headerIdx === "number" && rawRows[headerIdx]) ? headerIdx : 0;
   var origHeader = rawRows[hi].slice();
   var width = origHeader.length;
-  var bodyRows = rawRows.slice(hi + 1).filter(function(r){ return !isHeaderRepeat(r, origHeader); });
+  var afterHeader = rawRows.slice(hi + 1);
+  var bodyRows = afterHeader.filter(function(r){ return !isHeaderRepeat(r, origHeader); });
+  var footersDropped = 0;
+  bodyRows = bodyRows.filter(function(r){ if (isFooterRow(r)){ footersDropped++; return false; } return true; });
   var grid = bodyRows.map(function(r){
     var out = [];
     for (var i = 0; i < width; i++){
@@ -249,6 +266,7 @@ function cleanData(rawRows, headerIdx){
     return out;
   });
   if (hi > 0) log("skip_preamble", "Skipped " + hi + " preamble row(s) (comments/metadata) above the header.");
+  if (footersDropped) log("drop_footer_rows", "Dropped " + footersDropped + " summary footer row(s) (TOTAL/SUBTOTAL).");
   var origRowsCount = grid.length;
 
   /* 1. drop empty rows & columns */
